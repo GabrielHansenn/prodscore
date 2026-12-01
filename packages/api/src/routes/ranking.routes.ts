@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { appWeekStart } from '@prodscore/shared';
 import { authGuard, type AuthenticatedRequest } from '../middleware/auth.js';
 import { sendError, AppError } from '../lib/errors.js';
 import { supabase } from '../lib/supabase.js';
@@ -90,14 +91,9 @@ router.get('/weekly', authGuard, async (req, res) => {
   try {
     const { limite } = limitSchema.parse(req.query);
 
-    // Calcula o início da semana para incluir no response (segunda-feira 00:00 UTC)
-    const now       = new Date();
-    const dayOfWeek = now.getUTCDay();
-    const daysToMon = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-    const monday    = new Date(now);
-    monday.setUTCDate(now.getUTCDate() - daysToMon);
-    monday.setUTCHours(0, 0, 0, 0);
-    const weekStart = monday.toISOString();
+    // Início da semana para incluir no response (segunda-feira 00:00 de Brasília),
+    // o mesmo recorte da função SQL get_weekly_ranking (migration 029)
+    const weekStart = appWeekStart().toISOString();
 
     const { data, error } = await supabase.rpc('get_weekly_ranking', { p_limit: limite });
 

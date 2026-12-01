@@ -2,9 +2,11 @@
  * Relatórios de desempenho — períodos, granularidade e tipos de resposta
  * compartilhados entre a API e os gráficos do web e do mobile.
  *
- * Os dias são dias UTC (AAAA-MM-DD), o mesmo recorte usado pelo streak e pela
+ * Os dias são dias no fuso de Brasília (AAAA-MM-DD), o mesmo recorte usado pelo streak e pela
  * meta semanal; as semanas começam na segunda-feira.
  */
+
+import { appDateKey, addDaysToDateKey } from '../dates.js';
 
 /** Atalhos de período da tela de Estatísticas (em dias, contando hoje) */
 export const REPORT_PERIOD_PRESETS = [7, 30, 90] as const;
@@ -30,10 +32,10 @@ export function reportRangeDays(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
 }
 
-/** Período dos atalhos (7, 30, 90 dias): de (hoje − dias + 1) até hoje, em dias UTC */
+/** Período dos atalhos (7, 30, 90 dias): de (hoje − dias + 1) até hoje, em dias de Brasília */
 export function reportPresetRange(days: number, now: Date = new Date()): { from: string; to: string } {
-  const to   = now.toISOString().slice(0, 10);
-  const from = new Date(Date.parse(`${to}T00:00:00Z`) - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+  const to   = appDateKey(now);
+  const from = addDaysToDateKey(to, -(days - 1));
   return { from, to };
 }
 

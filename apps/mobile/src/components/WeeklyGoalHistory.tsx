@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { explainWeeklyGoal, utcWeekStartKey, type WeeklyGoalProgress } from '@prodscore/shared';
+import { explainWeeklyGoal, appWeekStartKey, type WeeklyGoalProgress } from '@prodscore/shared';
 import { getWeeklyGoalHistory } from '../services/adaptive.service';
 import { FONT, RADIUS, SPACING, CARD_SHADOW } from '../constants/theme';
 import { useThemeColors } from '../lib/useThemeColors';
 import { createThemedStyles } from '../lib/createThemedStyles';
 
-/** "16/06 – 22/06" a partir da segunda-feira AAAA-MM-DD (UTC) */
+/** "16/06 – 22/06" a partir da segunda-feira AAAA-MM-DD (data de calendário; formatada em UTC só para não deslocar o dia) */
 function weekLabel(weekStart: string): string {
   const start = new Date(`${weekStart}T00:00:00.000Z`);
   const end   = new Date(start.getTime() + 6 * 86_400_000);
@@ -28,7 +28,7 @@ export default function WeeklyGoalHistory() {
       .catch(() => setFailed(true));
   }, []);
 
-  const currentWeek = utcWeekStartKey();
+  const currentWeek = appWeekStartKey();
 
   return (
     <View style={styles.section}>

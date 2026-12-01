@@ -16,7 +16,10 @@ import {
   COMEBACK_INACTIVITY_DAYS,
   COMEBACK_BONUS_MULTIPLIER,
   COMEBACK_COOLDOWN_DAYS,
-  utcWeekStart,
+  appWeekStart,
+  appWeekStartKey,
+  appDayStart,
+  addDaysToDateKey,
   type WeeklyGoal,
   type WeeklyGoalProgress,
 } from '@prodscore/shared';
@@ -149,8 +152,8 @@ export function calculateWeeklyGoal(input: WeeklyGoalInput): WeeklyGoalCalculati
 
 /** Semanas completas (segunda a domingo) entre a criação da conta e o início da semana atual */
 export function countCompleteWeeks(accountCreatedAt: Date, currentWeekStart: Date): number {
-  const createdWeek = utcWeekStart(accountCreatedAt);
-  // A semana em que a conta foi criada só conta se começou exatamente na segunda 00:00
+  const createdWeek = appWeekStart(accountCreatedAt);
+  // A semana em que a conta foi criada só conta se começou exatamente na segunda 00:00 (Brasília)
   const firstFullWeek = createdWeek.getTime() === accountCreatedAt.getTime()
     ? createdWeek.getTime()
     : createdWeek.getTime() + WEEK_MS;
@@ -182,10 +185,6 @@ export function calculateComebackBonus(taskPoints: number): number {
 // ---------------------------------------------------------------------------
 // Auxiliares de banco
 // ---------------------------------------------------------------------------
-
-function weekKey(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
 
 function mapGoalRow(row: WeeklyGoalRow): WeeklyGoal {
   return {
@@ -239,11 +238,12 @@ async function countCompletedInWeek(userId: string, weekStart: Date): Promise<nu
 /**
  * Meta da semana atual do usuário. Cálculo preguiçoso: na primeira consulta
  * da semana a meta é calculada e gravada; depois disso fica fixa até a
- * próxima segunda (mudanças no histórico no meio da semana não mexem nela).
+ * próxima segunda 00:00 de Brasília (mudanças no histórico no meio da semana
+ * não mexem nela).
  */
 export async function getOrCreateWeeklyGoal(userId: string, now: Date = new Date()): Promise<WeeklyGoal> {
-  const weekStart = utcWeekStart(now);
-  const key       = weekKey(weekStart);
+  const weekStart = appWeekStart(now);
+  const key       = appWeekStartKey(now);
 
   const { data: existing, error: existingError } = await supabase
     .from('weekly_goals')
@@ -303,8 +303,10 @@ async function computeWeeklyGoalFor(userId: string, weekStart: Date): Promise<We
 
   const weeksUsed = Math.min(completeWeeks, WEEKLY_GOAL_HISTORY_WEEKS);
   const from      = new Date(weekStart.getTime() - weeksUsed * WEEK_MS);
+  // Segundas anteriores por aritmética de calendário (week_start é a data da segunda em Brasília)
+  const currentKey = appWeekStartKey(weekStart);
   const prevKeys  = Array.from({ length: WEEKLY_GOAL_CHALLENGE_STREAK }, (_, i) =>
-    weekKey(new Date(weekStart.getTime() - (i + 1) * WEEK_MS)));
+    addDaysToDateKey(currentKey, -7 * (i + 1)));
 
   const [completions, previousResult, behavioral] = await Promise.all([
     fetchCompletionDates(userId, from, weekStart),
@@ -337,7 +339,7 @@ async function computeWeeklyGoalFor(userId: string, weekStart: Date): Promise<We
 /** Meta da semana atual com o progresso (GET /users/me/weekly-goal) */
 export async function getWeeklyGoalProgress(userId: string, now: Date = new Date()): Promise<WeeklyGoalProgress> {
   const goal      = await getOrCreateWeeklyGoal(userId, now);
-  const completed = await countCompletedInWeek(userId, utcWeekStart(now));
+  const completed = await countCompletedInWeek(userId, appWeekStart(now));
   return { ...goal, completed };
 }
 
@@ -361,12 +363,13 @@ export async function getWeeklyGoalHistory(userId: string, limit: number, now: D
   const goals = ((data ?? []) as WeeklyGoalRow[]).map(mapGoalRow);
   if (goals.length === 0) return [];
 
-  const oldest  = new Date(`${goals[goals.length - 1]!.weekStart}T00:00:00.000Z`);
-  const end     = new Date(utcWeekStart(now).getTime() + WEEK_MS);
+  const oldest  = appDayStart(goals[goals.length - 1]!.weekStart);
+  const end     = new Date(appWeekStart(now).getTime() + WEEK_MS);
   const dates   = await fetchCompletionDates(userId, oldest, end);
 
   return goals.map((goal) => {
-    const start = new Date(`${goal.weekStart}T00:00:00.000Z`).getTime();
+    // Semana de cada meta: da segunda 00:00 à segunda seguinte 00:00, em Brasília
+    const start = appDayStart(goal.weekStart).getTime();
     const completed = dates.filter((d) => d.getTime() >= start && d.getTime() < start + WEEK_MS).length;
     return { ...goal, completed };
   });
@@ -384,7 +387,7 @@ export async function checkWeeklyGoal(userId: string, now: Date = new Date()): P
   const goal = await getOrCreateWeeklyGoal(userId, now);
   if (goal.achievedAt) return null;
 
-  const completed = await countCompletedInWeek(userId, utcWeekStart(now));
+  const completed = await countCompletedInWeek(userId, appWeekStart(now));
   if (completed < goal.target) return null;
 
   const { data: claimed, error } = await supabase

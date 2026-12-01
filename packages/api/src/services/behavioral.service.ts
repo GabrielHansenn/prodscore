@@ -2,6 +2,7 @@ import {
   TaskDifficulty,
   TaskPriority,
   BehavioralProfileType,
+  appHour,
   type BehavioralProfile,
   type BehavioralTag,
   type ProcrastinationAlert,
@@ -111,10 +112,10 @@ export async function computeBehavioralProfile(userId: string): Promise<Behavior
     };
   }
 
-  // Distribui completions por hora UTC e encontra o pico
+  // Distribui completions por hora (fuso de Brasília) e encontra o pico
   const hourCounts = new Array<number>(24).fill(0) as number[];
   for (const task of completedTasks) {
-    const hour = new Date(task.completed_at).getUTCHours();
+    const hour = appHour(new Date(task.completed_at));
     hourCounts[hour] = (hourCounts[hour] ?? 0) + 1;
   }
   const peakHour    = hourCounts.indexOf(Math.max(...hourCounts));

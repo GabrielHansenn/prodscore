@@ -5,6 +5,9 @@ import {
   NotificationType,
   FreezeEventType,
   calculateTaskPoints,
+  appDateKey,
+  appDayStart,
+  addDaysToDateKey,
   type Achievement,
   type LevelReward,
   type PointTransaction,
@@ -194,10 +197,13 @@ export async function recordTransaction(
  * Nota: sem lock distribuído, duas requisições paralelas no mesmo dia podem
  * causar duplo incremento. Aceitável para o escopo deste TCC.
  *
+ * O "dia" é o dia no fuso de Brasília (appDateKey), não o dia UTC.
+ *
  * @param userId - UUID do usuário
+ * @param now    - instante da conclusão (parâmetro para os testes de virada do dia)
  * @returns Novo streak, marco atingido (null se nenhum) e se um freeze foi consumido
  */
-export async function updateStreak(userId: string): Promise<{
+export async function updateStreak(userId: string, now: Date = new Date()): Promise<{
   newStreak:        number;
   milestoneReached: number | null;
   freezeUsed:       boolean;
@@ -221,11 +227,15 @@ export async function updateStreak(userId: string): Promise<{
     'current_streak' | 'longest_streak' | 'last_active_date' | 'streak_freezes'
   > & { freeze_armed_at: string | null; freeze_streak_credited: number };
 
-  const today    = new Date().toISOString().split('T')[0]!;
+  // "Hoje" no fuso de Brasília: uma conclusão às 21h30 conta no mesmo dia
+  const today    = appDateKey(now);
   const lastActive = profile.last_active_date;
 
-  // Já registrou atividade hoje — nada a fazer
-  if (lastActive === today) {
+  // Já registrou atividade hoje — nada a fazer.
+  // O ">" protege a transição de UTC para Brasília: quem concluiu tarefa entre
+  // 21h e 24h antes da mudança tem last_active_date gravado com o dia seguinte
+  // (dia UTC). Sem isso, a diferença daria −1 dia e o streak voltaria para 1.
+  if (lastActive !== null && lastActive >= today) {
     return { newStreak: profile.current_streak, milestoneReached: null, freezeUsed: false, freezesUsed: 0, freezesEarned: 0 };
   }
 
@@ -242,10 +252,8 @@ export async function updateStreak(userId: string): Promise<{
   const missedDays = Number.isFinite(daysSinceActive) ? daysSinceActive - 1 : 0;
 
   if (missedDays > 0 && profile.freeze_armed_at && lastActive) {
-    // Fim do primeiro dia perdido = last_active_date + 2 dias, 00:00 UTC
-    const firstMissedDayEnd = new Date(lastActive);
-    firstMissedDayEnd.setUTCDate(firstMissedDayEnd.getUTCDate() + 2);
-    firstMissedDayEnd.setUTCHours(0, 0, 0, 0);
+    // Fim do primeiro dia perdido = last_active_date + 2 dias, 00:00 de Brasília
+    const firstMissedDayEnd = appDayStart(addDaysToDateKey(lastActive, 2));
 
     const armedInTime = new Date(profile.freeze_armed_at) < firstMissedDayEnd;
     const covered     = armedInTime && profile.streak_freezes >= missedDays;

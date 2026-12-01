@@ -13,7 +13,7 @@ import {
   RANKING_GLOBAL_REFRESH_MINUTES, FREEZE_COST_POINTS, WEEKLY_GOAL_POINTS_PER_TASK,
   applyLatePenalty, calculateTaskPoints, taskPointsBreakdown, pointsAtLevelStart,
   buildHelpSections, HELP_SECTION_IDS, helpHref, helpSectionFromHash,
-  describeAchievementCriteria, describeLateTier, explainTaskPoints, utcMidnightLocalTime,
+  describeAchievementCriteria, describeLateTier, explainTaskPoints, appMidnightLocalTime,
   type HelpBlock,
 } from '../index.js';
 
@@ -112,11 +112,14 @@ describe('conteúdo da Ajuda', () => {
     expect(types).toEqual(expect.arrayContaining(['calculator', 'levelRewards', 'achievements']));
   });
 
-  it('avisa o horário em que o dia vira quando ele não é meia-noite local', () => {
-    const { hour, minute } = utcMidnightLocalTime();
+  it('em Brasília o dia vira à meia-noite local: não mostra aviso de horário', () => {
+    // Testes rodam com TZ=America/Sao_Paulo (vitest.config.ts)
+    const { hour, minute, previousDay } = appMidnightLocalTime();
+    expect({ hour, minute, previousDay }).toEqual({ hour: 0, minute: 0, previousDay: false });
     const text = allText();
-    if (hour === 0 && minute === 0) expect(text).not.toContain('o dia vira às');
-    else expect(text).toContain(`o dia vira às ${hour}h`);
+    expect(text).not.toContain('o dia vira à meia-noite de Brasília');
+    expect(text).not.toContain('21h');
+    expect(text).toContain('A semana começa na segunda-feira à meia-noite.');
   });
 });
 

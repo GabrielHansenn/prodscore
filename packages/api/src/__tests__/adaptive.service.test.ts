@@ -29,7 +29,7 @@ import { computeBehavioralProfile } from '../services/behavioral.service';
 const mockFrom = supabase.from as jest.Mock;
 
 const DAY_MS = 86_400_000;
-/** Quarta-feira — a semana atual começa na segunda 2025-06-16 00:00 UTC */
+/** Quarta-feira — a semana atual começa na segunda 2025-06-16 00:00 de Brasília (03:00 UTC) */
 const NOW = new Date('2025-06-18T15:00:00.000Z');
 
 // ---------------------------------------------------------------------------
@@ -229,15 +229,21 @@ describe('calculateWeeklyGoal', () => {
 // ---------------------------------------------------------------------------
 
 describe('countCompleteWeeks', () => {
-  const currentWeek = new Date('2025-06-16T00:00:00.000Z');
+  // Segunda 16/06 00:00 de Brasília
+  const currentWeek = new Date('2025-06-16T00:00:00-03:00');
 
   it('a semana em que a conta foi criada (no meio dela) não conta', () => {
     // Criada na quarta 04/06: só a semana de 09/06 está completa
     expect(countCompleteWeeks(new Date('2025-06-04T10:00:00.000Z'), currentWeek)).toBe(1);
   });
 
-  it('conta criada exatamente na segunda 00:00 UTC conta aquela semana', () => {
-    expect(countCompleteWeeks(new Date('2025-06-02T00:00:00.000Z'), currentWeek)).toBe(2);
+  it('conta criada exatamente na segunda 00:00 de Brasília conta aquela semana', () => {
+    expect(countCompleteWeeks(new Date('2025-06-02T00:00:00-03:00'), currentWeek)).toBe(2);
+  });
+
+  it('conta criada no domingo 22h de Brasília (segunda 01h UTC) é da semana anterior, que não conta', () => {
+    // Domingo 01/06 22h em Brasília: a semana de 26/05 está incompleta; contam 02/06 e 09/06
+    expect(countCompleteWeeks(new Date('2025-06-01T22:00:00-03:00'), currentWeek)).toBe(2);
   });
 
   it('conta criada nesta semana tem 0 semanas completas', () => {
@@ -399,6 +405,37 @@ describe('getOrCreateWeeklyGoal', () => {
       expect.anything(),
     );
     expect(computeBehavioralProfile).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Virada da semana no fuso de Brasília
+// ---------------------------------------------------------------------------
+
+describe('semana da meta no fuso de Brasília', () => {
+  it('conclusão às 23h59 de domingo em Brasília ainda pertence à semana atual', async () => {
+    const domingo = new Date('2025-06-22T23:59:00-03:00'); // segunda 02h59 UTC
+    const metaChain  = chain({ data: goalRow({ target: 5 }), error: null });
+    const countChain = chain({ count: 4, error: null });
+    mockFrom.mockReturnValueOnce(metaChain).mockReturnValueOnce(countChain);
+
+    await checkWeeklyGoal('user-1', domingo);
+
+    // Meta procurada pela segunda 16/06, e não pela 23/06 (semana UTC)
+    expect(metaChain['eq']).toHaveBeenCalledWith('week_start', '2025-06-16');
+    // Contagem de segunda 16/06 00:00 a segunda 23/06 00:00 de Brasília
+    expect(countChain['gte']).toHaveBeenCalledWith('completed_at', '2025-06-16T03:00:00.000Z');
+    expect(countChain['lt']).toHaveBeenCalledWith('completed_at', '2025-06-23T03:00:00.000Z');
+  });
+
+  it('a semana nova começa na segunda-feira 00:00 de Brasília', async () => {
+    const segunda = new Date('2025-06-23T00:00:00-03:00');
+    const metaChain = chain({ data: goalRow({ achieved_at: '2025-06-23T10:00:00.000Z' }), error: null });
+    mockFrom.mockReturnValueOnce(metaChain);
+
+    await checkWeeklyGoal('user-1', segunda);
+
+    expect(metaChain['eq']).toHaveBeenCalledWith('week_start', '2025-06-23');
   });
 });
 

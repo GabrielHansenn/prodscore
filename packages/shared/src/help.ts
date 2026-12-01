@@ -28,7 +28,7 @@ import {
   WEEKLY_GOAL_POINTS_PER_TASK, COMEBACK_INACTIVITY_DAYS, COMEBACK_BONUS_MULTIPLIER,
   COMEBACK_COOLDOWN_DAYS,
 } from './constants/adaptive.js';
-import { utcMidnightLocalTime } from './dates.js';
+import { appMidnightLocalTime } from './dates.js';
 
 // ---------------------------------------------------------------------------
 // Seções e âncoras
@@ -222,21 +222,21 @@ function exampleLateHours(): number {
 
 /**
  * Monta todas as seções. `now` define o fuso usado no aviso de horário
- * (o "dia do sistema" vira à meia-noite UTC).
+ * (o "dia do sistema" vira à meia-noite de Brasília).
  */
 export function buildHelpSections(now: Date = new Date()): HelpSection[] {
   const onTime: TaskDelivery = { kind: 'on_time' };
   const lateHours = exampleLateHours();
   const pts = (n: number) => plural(n, 'ponto', 'pontos');
 
-  // Aviso do horário em que o dia vira (só se não for meia-noite local)
-  const rollover = utcMidnightLocalTime(now);
+  // Aviso do horário em que o dia vira (só para quem está fora do fuso de Brasília)
+  const rollover = appMidnightLocalTime(now);
   const dayTurnsAtMidnight = rollover.hour === 0 && rollover.minute === 0;
   const turnTime = clock(rollover.hour, rollover.minute);
   const afterTurn = clock((rollover.hour + 1) % 24, rollover.minute);
   const dayNote = dayTurnsAtMidnight
     ? null
-    : `Atenção ao horário: para a sequência, a meta semanal e o ranking semanal, o dia vira às ${turnTime} no seu horário, e não à meia-noite. ${rollover.previousDay
+    : `Atenção ao horário: para a sequência, a meta semanal e o ranking semanal, o dia vira à meia-noite de Brasília, ou seja, às ${turnTime} no seu horário. ${rollover.previousDay
       ? `Uma tarefa concluída às ${afterTurn} já conta para o dia seguinte.`
       : `Uma tarefa concluída às ${clock(Math.max(0, rollover.hour - 1), rollover.minute)} ainda conta para o dia anterior.`}`;
 

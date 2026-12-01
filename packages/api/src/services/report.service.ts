@@ -3,7 +3,10 @@ import {
   REPORT_MAX_RANGE_DAYS,
   defaultReportGranularity,
   reportRangeDays,
-  utcWeekStart,
+  appDateKey,
+  appDayStart,
+  appWeekStartKey,
+  addDaysToDateKey,
   type ReportGranularity,
   type StatsHistoryPoint,
   type StatsHistoryReport,
@@ -14,7 +17,6 @@ import { supabase } from '../lib/supabase.js';
 import { AppError } from '../lib/errors.js';
 import { requireMembership } from './group.service.js';
 
-const DAY_MS = 86_400_000;
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
 // ---------------------------------------------------------------------------
@@ -22,29 +24,25 @@ const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 // ---------------------------------------------------------------------------
 
 export interface ReportRange {
-  /** Primeiro dia, AAAA-MM-DD (UTC) */
+  /** Primeiro dia, AAAA-MM-DD (fuso de Brasília) */
   from:        string;
-  /** Último dia, AAAA-MM-DD (UTC), inclusive */
+  /** Último dia, AAAA-MM-DD (fuso de Brasília), inclusive */
   to:          string;
   granularity: ReportGranularity;
 }
 
-function dayKey(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
-function addDays(key: string, days: number): string {
-  return dayKey(new Date(Date.parse(`${key}T00:00:00Z`) + days * DAY_MS));
-}
+// Os dias do relatório são dias no fuso de Brasília (appDateKey), o mesmo
+// recorte do streak e da meta semanal. addDays é só aritmética de calendário.
+const addDays = addDaysToDateKey;
 
 /** Data AAAA-MM-DD que existe de verdade (rejeita 2026-02-31) */
 function isValidDateKey(value: string): boolean {
-  return DATE_KEY.test(value) && dayKey(new Date(`${value}T00:00:00Z`)) === value;
+  return DATE_KEY.test(value) && addDays(value, 0) === value;
 }
 
 /**
  * Valida e completa o período vindo da query string.
- * - sem from/to: últimos 30 dias até hoje (UTC)
+ * - sem from/to: últimos 30 dias até hoje (fuso de Brasília)
  * - `to` no futuro é limitado a hoje
  * - from ≤ to e no máximo 366 dias
  * - granularity: day | week; se ausente, por dia até 31 dias e por semana acima
@@ -53,7 +51,7 @@ export function parseReportRange(
   query: { from?: unknown; to?: unknown; granularity?: unknown },
   now: Date = new Date(),
 ): ReportRange {
-  const today = dayKey(now);
+  const today = appDateKey(now);
 
   const to = query.to === undefined ? today : String(query.to);
   if (!isValidDateKey(to)) throw new AppError('Data final inválida. Use o formato AAAA-MM-DD.', 400, 'PERIODO_INVALIDO');
@@ -76,9 +74,12 @@ export function parseReportRange(
   return { from, to: end, granularity };
 }
 
-/** Início (inclusive) e fim (exclusivo) do período em ISO */
+/** Início (inclusive) e fim (exclusivo) do período em ISO: 00:00 de Brasília das pontas */
 function rangeBounds(range: ReportRange): { startISO: string; endISO: string } {
-  return { startISO: `${range.from}T00:00:00.000Z`, endISO: `${addDays(range.to, 1)}T00:00:00.000Z` };
+  return {
+    startISO: appDayStart(range.from).toISOString(),
+    endISO:   appDayStart(addDays(range.to, 1)).toISOString(),
+  };
 }
 
 /** Percentual com 1 casa, ou null quando o denominador é 0 */
@@ -93,7 +94,7 @@ export function buildBuckets(range: ReportRange): Array<{ date: string; firstDay
     for (let d = range.from; d <= range.to; d = addDays(d, 1)) buckets.push({ date: d, firstDay: d, lastDay: d });
     return buckets;
   }
-  let weekStart = dayKey(utcWeekStart(new Date(`${range.from}T00:00:00Z`)));
+  let weekStart = appWeekStartKey(appDayStart(range.from));
   while (weekStart <= range.to) {
     const weekEnd = addDays(weekStart, 6);
     buckets.push({
@@ -116,10 +117,10 @@ export function buildBuckets(range: ReportRange): Array<{ date: string; firstDay
  * anterior também teve; dias perdidos só não a zeram se foram cobertos por
  * freeze (eventos 'consumed', registrados no dia da volta, 1 por dia coberto).
  *
- * @param activeDays    dias (AAAA-MM-DD, UTC) com ao menos 1 tarefa concluída, de todo o histórico
+ * @param activeDays    dias (AAAA-MM-DD, Brasília) com ao menos 1 tarefa concluída, de todo o histórico
  * @param consumedByDay freezes consumidos por dia
  * @param days          dias para os quais devolver o valor
- * @param today         hoje (UTC) — o dia de hoje ainda não "quebrou" a sequência
+ * @param today         hoje (Brasília) — o dia de hoje ainda não "quebrou" a sequência
  */
 export function reconstructStreaks(
   activeDays: string[],
@@ -199,7 +200,7 @@ export function buildUserHistory(input: UserHistoryInput): StatsHistoryReport {
   // Datas em milissegundos: o PostgREST devolve "+00:00", não "Z" — comparar como texto erraria
   const completions = input.completions.map((c) => ({
     at:  Date.parse(c.completed_at),
-    day: dayKey(new Date(c.completed_at)),
+    day: appDateKey(new Date(c.completed_at)),
     due: c.due_date ? Date.parse(c.due_date) : null,
   }));
   const transactions = input.transactions.map((t) => ({ amount: t.amount, at: Date.parse(t.created_at) }));
@@ -209,7 +210,7 @@ export function buildUserHistory(input: UserHistoryInput): StatsHistoryReport {
   // Sequência no último dia de cada intervalo
   const consumedByDay = new Map<string, number>();
   for (const e of input.freezeConsumed) {
-    const day = dayKey(new Date(e.created_at));
+    const day = appDateKey(new Date(e.created_at));
     consumedByDay.set(day, (consumedByDay.get(day) ?? 0) + 1);
   }
   const streaks = reconstructStreaks(
@@ -220,8 +221,8 @@ export function buildUserHistory(input: UserHistoryInput): StatsHistoryReport {
   );
 
   const series: StatsHistoryPoint[] = buckets.map((bucket) => {
-    const bucketStart = Date.parse(`${bucket.firstDay}T00:00:00.000Z`);
-    const bucketEnd   = Date.parse(`${addDays(bucket.lastDay, 1)}T00:00:00.000Z`);
+    const bucketStart = appDayStart(bucket.firstDay).getTime();
+    const bucketEnd   = appDayStart(addDays(bucket.lastDay, 1)).getTime();
 
     const tasksCompleted = inRange.filter((c) => c.at >= bucketStart && c.at < bucketEnd).length;
     const pointsEarned = transactions
@@ -275,7 +276,7 @@ export async function getUserStatsHistory(
   now: Date = new Date(),
 ): Promise<StatsHistoryReport> {
   const { startISO, endISO } = rangeBounds(range);
-  const firstWeek = dayKey(utcWeekStart(new Date(startISO)));
+  const firstWeek = appWeekStartKey(new Date(startISO));
 
   const [txResult, completionsResult, freezeResult, createdResult, createdDoneResult, goalsResult] = await Promise.all([
     supabase.from('point_transactions').select('amount, created_at')
@@ -300,7 +301,7 @@ export async function getUserStatsHistory(
 
   return buildUserHistory({
     range,
-    today:            dayKey(now),
+    today:            appDateKey(now),
     totalPointsNow,
     transactions:     (txResult.data ?? []) as UserHistoryInput['transactions'],
     completions:      (completionsResult.data ?? []) as UserHistoryInput['completions'],

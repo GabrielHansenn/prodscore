@@ -1,29 +1,34 @@
 /**
- * Testes do recorte de semana (UTC) e do texto explicativo da meta semanal.
- * Rodam com TZ em America/Sao_Paulo: o início da semana precisa continuar
- * sendo segunda 00:00 UTC, igual ao ranking semanal, independente do aparelho.
+ * Testes do recorte de semana (fuso de Brasília) e do texto explicativo da meta semanal.
+ * Rodam com TZ em America/Sao_Paulo, mas o recorte não depende do fuso do
+ * aparelho (usa Intl com o fuso America/Sao_Paulo).
  */
 
 import { describe, it, expect } from 'vitest';
-import { utcWeekStart, utcWeekStartKey } from '../dates';
+import { appWeekStart, appWeekStartKey } from '../dates';
 import { explainWeeklyGoal } from '../constants/adaptive';
 import { WeeklyGoalReason } from '../types/index';
 
-describe('utcWeekStart', () => {
-  it('quarta-feira cai na segunda anterior', () => {
-    expect(utcWeekStart(new Date('2025-06-18T15:00:00.000Z')).toISOString()).toBe('2025-06-16T00:00:00.000Z');
+describe('appWeekStart', () => {
+  it('quarta-feira cai na segunda anterior, 00:00 de Brasília (03:00 UTC)', () => {
+    expect(appWeekStart(new Date('2025-06-18T15:00:00.000Z')).toISOString()).toBe('2025-06-16T03:00:00.000Z');
   });
 
-  it('domingo ainda é da semana que começou na segunda anterior', () => {
-    expect(utcWeekStartKey(new Date('2025-06-22T23:59:59.000Z'))).toBe('2025-06-16');
+  it('a semana começa na segunda-feira 00:00 de Brasília', () => {
+    expect(appWeekStartKey(new Date('2025-06-23T00:00:00-03:00'))).toBe('2025-06-23');
+    expect(appWeekStart(new Date('2025-06-23T00:00:00-03:00')).toISOString()).toBe('2025-06-23T03:00:00.000Z');
   });
 
-  it('segunda 00:00 UTC já é a semana nova', () => {
-    expect(utcWeekStartKey(new Date('2025-06-23T00:00:00.000Z'))).toBe('2025-06-23');
+  it('domingo 23h59 de Brasília ainda pertence à semana atual', () => {
+    expect(appWeekStartKey(new Date('2025-06-22T23:59:59-03:00'))).toBe('2025-06-16');
   });
 
-  it('domingo 22h em Brasília (segunda 01h UTC) já conta na semana nova, como o ranking semanal', () => {
-    expect(utcWeekStartKey(new Date('2025-06-22T22:00:00-03:00'))).toBe('2025-06-23');
+  it('domingo 22h em Brasília (segunda 01h UTC) continua na semana atual, como o ranking semanal', () => {
+    expect(appWeekStartKey(new Date('2025-06-22T22:00:00-03:00'))).toBe('2025-06-16');
+  });
+
+  it('segunda 00:00 UTC (domingo 21h em Brasília) ainda não é a semana nova', () => {
+    expect(appWeekStartKey(new Date('2025-06-23T00:00:00.000Z'))).toBe('2025-06-16');
   });
 });
 

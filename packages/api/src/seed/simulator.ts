@@ -29,7 +29,11 @@ import {
   FREEZE_MAX_BALANCE,
   FREEZE_STREAK_INTERVAL,
   levelThreshold,
-  utcWeekStart,
+  appDateKey,
+  appDayStart,
+  appWeekStart,
+  appWeekStartKey,
+  addDaysToDateKey,
   normalizeRichText,
   richTextToPlainText,
   type RichTextDoc,
@@ -57,8 +61,9 @@ export const HOUR = 3_600_000;
 export const DAY  = 24 * HOUR;
 const WEEK = 7 * DAY;
 
-export const dayKey  = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const dayStart = (ms: number) => Date.parse(`${dayKey(ms)}T00:00:00.000Z`);
+// Dias no fuso de Brasília, igual ao gamification.service e ao adaptive.service
+export const dayKey  = (ms: number) => appDateKey(new Date(ms));
+const dayStart = (ms: number) => appDayStart(dayKey(ms)).getTime();
 const iso      = (ms: number) => new Date(ms).toISOString();
 /** O cron de tarefas atrasadas roda de hora em hora: overdue_since = próxima hora cheia depois do prazo */
 const nextFullHour = (ms: number) => Math.ceil(ms / HOUR) * HOUR;
@@ -140,7 +145,8 @@ export interface StreakOutcome {
 export function applyStreakUpdate(state: StreakState, atMs: number): StreakOutcome {
   const today = dayKey(atMs);
   const lastActive = state.last_active_date;
-  if (lastActive === today) return { milestoneReached: null, events: [], bonus: 0 };
+  // ">=": mesma proteção do updateStreak para last_active_date gravado no dia UTC seguinte
+  if (lastActive !== null && lastActive >= today) return { milestoneReached: null, events: [], bonus: 0 };
 
   const daysSinceActive = lastActive
     ? Math.round((Date.parse(today) - Date.parse(lastActive)) / DAY)
@@ -148,9 +154,7 @@ export function applyStreakUpdate(state: StreakState, atMs: number): StreakOutco
   const missedDays = Number.isFinite(daysSinceActive) ? daysSinceActive - 1 : 0;
 
   if (missedDays > 0 && state.freeze_armed_at && lastActive) {
-    const firstMissedDayEnd = new Date(lastActive);
-    firstMissedDayEnd.setUTCDate(firstMissedDayEnd.getUTCDate() + 2);
-    firstMissedDayEnd.setUTCHours(0, 0, 0, 0);
+    const firstMissedDayEnd = appDayStart(addDaysToDateKey(lastActive, 2));
     const armedInTime = new Date(state.freeze_armed_at) < firstMissedDayEnd;
     if (armedInTime && state.streak_freezes >= missedDays) {
       const before = state.streak_freezes;
@@ -541,8 +545,8 @@ export function simulate(input: SimInput): SimOutput {
 
   /** getOrCreateWeeklyGoal: calcula a meta na primeira vez que é pedida na semana */
   const goalFor = (u: UserState, ms: number) => {
-    const weekStart = utcWeekStart(new Date(ms));
-    const key = weekStart.toISOString().slice(0, 10);
+    const weekStart = appWeekStart(new Date(ms));
+    const key = appWeekStartKey(new Date(ms));
     const existing = u.goals.get(key);
     if (existing) return existing;
 
@@ -553,7 +557,7 @@ export function simulate(input: SimInput): SimOutput {
       return u.completed.filter((c) => c.completedAt! >= from && c.completedAt! < from + WEEK).length;
     });
     const previousGoals = [1, 2].map((i) => {
-      const g = u.goals.get(new Date(weekStart.getTime() - i * WEEK).toISOString().slice(0, 10));
+      const g = u.goals.get(addDaysToDateKey(key, -7 * i));
       return g ? { achieved: g.achieved_at !== null } : null;
     });
     const calc = calculateWeeklyGoal({ completeWeeks, weeklyCounts, previousGoals, tags: tagsAt(u, ms) });
@@ -671,7 +675,7 @@ export function simulate(input: SimInput): SimOutput {
     }
     const goal = goalFor(u, ms);
     if (!goal.achieved_at) {
-      const weekStart = Date.parse(`${goal.week_start}T00:00:00.000Z`);
+      const weekStart = appDayStart(goal.week_start).getTime();
       const doneThisWeek = u.completed.filter((c) => c.completedAt! >= weekStart && c.completedAt! < weekStart + WEEK).length;
       if (doneThisWeek >= goal.target) {
         goal.achieved_at = at(ms);

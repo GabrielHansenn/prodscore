@@ -1,4 +1,4 @@
-import type { User } from '@prodscore/shared';
+import { appWeekStart, type User } from '@prodscore/shared';
 import { supabase } from '../lib/supabase.js';
 import { getMissionsForUser } from './mission.service.js';
 
@@ -45,7 +45,7 @@ export interface ComputedStats {
  * Métricas:
  * - tasks_completed:           total de tarefas concluídas (all-time)
  * - tasks_total:               total de tarefas criadas (all-time) — base da taxa de conclusão
- * - tasks_completed_this_week: concluídas na semana atual (seg–dom, UTC)
+ * - tasks_completed_this_week: concluídas na semana atual (seg–dom, fuso de Brasília)
  * - consistency_rate:          (concluídas / criadas nos últimos 30 dias) × 100
  * - points_this_week:          pontos ganhos na semana atual (só transações positivas)
  * - rank_position:             posição na tabela do ranking global (ranking_global_mv,
@@ -57,14 +57,9 @@ export async function computeUserStats(
   profile: StatsProfile,
   options: { includeMissions: boolean },
 ): Promise<ComputedStats> {
-  // Início da semana atual (segunda-feira 00:00:00 UTC)
-  const now       = new Date();
-  const dayOfWeek = now.getUTCDay();
-  const daysToMon = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-  const weekStart = new Date(now);
-  weekStart.setUTCDate(now.getUTCDate() - daysToMon);
-  weekStart.setUTCHours(0, 0, 0, 0);
-  const weekStartISO = weekStart.toISOString();
+  // Início da semana atual (segunda-feira 00:00 de Brasília)
+  const now          = new Date();
+  const weekStartISO = appWeekStart(now).toISOString();
 
   const thirtyDaysAgo = new Date(now);
   thirtyDaysAgo.setUTCDate(now.getUTCDate() - 30);

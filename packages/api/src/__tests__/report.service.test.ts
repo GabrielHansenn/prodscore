@@ -5,7 +5,8 @@
 
 jest.mock('../lib/supabase');
 
-import { parseReportRange, buildBuckets, reconstructStreaks } from '../services/report.service';
+import { parseReportRange, buildBuckets, reconstructStreaks, buildUserHistory } from '../services/report.service';
+import type { StatsHistoryPoint } from '@prodscore/shared';
 
 const NOW = new Date('2025-06-18T15:00:00.000Z');
 
@@ -69,5 +70,42 @@ describe('reconstructStreaks', () => {
   it('hoje ainda não quebrou a sequência de quem concluiu ontem', () => {
     const result = reconstructStreaks(['2025-06-16', '2025-06-17'], new Map(), ['2025-06-18'], '2025-06-18');
     expect(result.get('2025-06-18')).toBe(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Dias do relatório no fuso de Brasília
+// ---------------------------------------------------------------------------
+
+describe('relatório no fuso de Brasília', () => {
+  it('"hoje" às 21h30 de Brasília ainda é o mesmo dia (em UTC já seria o seguinte)', () => {
+    expect(parseReportRange({}, new Date('2025-06-18T21:30:00-03:00')).to).toBe('2025-06-18');
+  });
+
+  it('conclusão às 21h30 de Brasília conta no próprio dia, na série e na sequência', () => {
+    const report = buildUserHistory({
+      range:            { from: '2025-06-10', to: '2025-06-11', granularity: 'day' },
+      today:            '2025-06-11',
+      totalPointsNow:   0,
+      transactions:     [],
+      completions:      [
+        { completed_at: '2025-06-11T00:30:00+00:00', due_date: null }, // 10/06 21h30 em Brasília
+        { completed_at: '2025-06-11T15:00:00+00:00', due_date: null }, // 11/06 12h em Brasília
+      ],
+      freezeConsumed:   [],
+      tasksCreated:     0,
+      tasksCreatedDone: 0,
+      weeklyGoals:      [],
+    });
+
+    expect(report.series.map((p: StatsHistoryPoint) => [p.date, p.tasksCompleted, p.streak])).toEqual([
+      ['2025-06-10', 1, 1],
+      ['2025-06-11', 1, 2],
+    ]);
+  });
+
+  it('a semana do relatório começa na segunda-feira (data de Brasília)', () => {
+    const buckets = buildBuckets({ from: '2025-06-15', to: '2025-06-23', granularity: 'week' });
+    expect(buckets.map((b: { date: string }) => b.date)).toEqual(['2025-06-09', '2025-06-16', '2025-06-23']);
   });
 });

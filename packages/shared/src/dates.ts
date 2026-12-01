@@ -39,36 +39,118 @@ export function isLocalToday(iso: string, now: Date = new Date()): boolean {
   return localDateKey(new Date(iso)) === localDateKey(now);
 }
 
-/**
- * Segunda-feira 00:00 UTC da semana de `date` — o mesmo recorte do ranking
- * semanal (date_trunc('week', now() AT TIME ZONE 'UTC')) e da meta semanal.
- */
-export function utcWeekStart(date: Date = new Date()): Date {
-  const start = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-  const daysSinceMonday = (start.getUTCDay() + 6) % 7;
-  start.setUTCDate(start.getUTCDate() - daysSinceMonday);
-  return start;
+// ---------------------------------------------------------------------------
+// "Dia do sistema" no fuso de Brasília
+// ---------------------------------------------------------------------------
+//
+// Sequência (streak), meta semanal, ranking semanal, estatísticas, relatórios e
+// hora de pico contam o dia no fuso America/Sao_Paulo, e não em UTC (que no
+// Brasil fazia o dia virar às 21h). API, web e mobile usam estas funções para
+// todos calcularem igual, seja qual for o fuso do servidor ou do aparelho.
+//
+// Usa o fuso nomeado (Intl) em vez de fixar −03:00: se o horário de verão
+// voltar, as contas continuam certas sem mudar código.
+
+/** Fuso oficial do ProdScore para o "dia" e a "semana" */
+export const APP_TIME_ZONE = 'America/Sao_Paulo';
+
+const DAY_MS = 86_400_000;
+
+// Criar um Intl.DateTimeFormat é caro: um só, reaproveitado
+let zoneFormatter: Intl.DateTimeFormat | null = null;
+function getZoneFormatter(): Intl.DateTimeFormat {
+  zoneFormatter ??= new Intl.DateTimeFormat('en-US', {
+    timeZone: APP_TIME_ZONE,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23',
+  });
+  return zoneFormatter;
 }
 
-/**
- * Horário local em que o "dia do sistema" vira. Sequência, meta semanal e
- * ranking semanal contam o dia em UTC: no Brasil (UTC-3) o dia vira às 21h,
- * não à meia-noite. A página de Ajuda usa isto para avisar o usuário sem
- * escrever o horário à mão (e acerta para quem está em outro fuso).
- *
- * @returns hora e minuto locais da meia-noite UTC, e `previousDay` = true quando
- *          isso acontece na véspera local (fusos a oeste de UTC, como o Brasil)
- */
-export function utcMidnightLocalTime(now: Date = new Date()): { hour: number; minute: number; previousDay: boolean } {
-  const utcMidnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+interface ZonedParts { year: number; month: number; day: number; hour: number; minute: number; second: number }
+
+/** Data e hora "de parede" do instante no fuso de Brasília */
+function zonedParts(date: Date): ZonedParts {
+  const parts: Record<string, number> = {};
+  for (const p of getZoneFormatter().formatToParts(date)) {
+    if (p.type !== 'literal') parts[p.type] = Number(p.value);
+  }
   return {
-    hour:        utcMidnight.getHours(),
-    minute:      utcMidnight.getMinutes(),
-    previousDay: utcMidnight.getDate() !== utcMidnight.getUTCDate(),
+    year:   parts['year'] ?? 0,
+    month:  parts['month'] ?? 0,
+    day:    parts['day'] ?? 0,
+    // Alguns motores ainda devolvem "24" para a meia-noite, mesmo com h23
+    hour:   (parts['hour'] ?? 0) % 24,
+    minute: parts['minute'] ?? 0,
+    second: parts['second'] ?? 0,
   };
 }
 
-/** utcWeekStart no formato AAAA-MM-DD (coluna weekly_goals.week_start) */
-export function utcWeekStartKey(date: Date = new Date()): string {
-  return utcWeekStart(date).toISOString().slice(0, 10);
+/** Diferença (ms) entre o horário de Brasília e UTC no instante (ex: −3h = −10.800.000) */
+function zoneOffsetMs(instant: number): number {
+  const p = zonedParts(new Date(instant));
+  const wallAsUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  // O Intl não devolve milissegundos: compara com o instante truncado no segundo
+  return wallAsUtc - Math.floor(instant / 1000) * 1000;
+}
+
+/** Dia AAAA-MM-DD do instante no fuso de Brasília (ex: 20/10 às 21h30 → "2026-10-20") */
+export function appDateKey(date: Date = new Date()): string {
+  const p = zonedParts(date);
+  return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
+}
+
+/** Hora (0–23) do instante no fuso de Brasília (hora de pico do perfil comportamental) */
+export function appHour(date: Date = new Date()): number {
+  return zonedParts(date).hour;
+}
+
+/** Soma dias a uma data AAAA-MM-DD (aritmética de calendário, sem fuso) */
+export function addDaysToDateKey(dateKey: string, days: number): string {
+  return new Date(Date.parse(`${dateKey}T00:00:00.000Z`) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** Instante em que o dia AAAA-MM-DD começa (00:00) no fuso de Brasília */
+export function appDayStart(dateKey: string): Date {
+  const wallMidnight = Date.parse(`${dateKey}T00:00:00.000Z`);
+  // Duas passadas: o deslocamento pode mudar entre o palpite e o instante real
+  // (dia de troca do horário de verão)
+  let instant = wallMidnight - zoneOffsetMs(wallMidnight);
+  instant = wallMidnight - zoneOffsetMs(instant);
+  return new Date(instant);
+}
+
+/** Segunda-feira (AAAA-MM-DD) da semana do instante, no fuso de Brasília (coluna weekly_goals.week_start) */
+export function appWeekStartKey(date: Date = new Date()): string {
+  const today = appDateKey(date);
+  // Dia da semana da data de calendário (0 = domingo)
+  const weekday = new Date(`${today}T00:00:00.000Z`).getUTCDay();
+  return addDaysToDateKey(today, -((weekday + 6) % 7));
+}
+
+/**
+ * Instante da segunda-feira 00:00 (Brasília) da semana de `date`: o mesmo
+ * recorte do ranking semanal (migration 029) e da meta semanal.
+ */
+export function appWeekStart(date: Date = new Date()): Date {
+  return appDayStart(appWeekStartKey(date));
+}
+
+/**
+ * Horário, no fuso do aparelho, em que o "dia do sistema" (meia-noite de
+ * Brasília) vira. Para quem está em Brasília é 00:00 e a Ajuda não mostra
+ * aviso; para quem está em outro fuso, a Ajuda avisa o horário certo.
+ *
+ * @returns hora e minuto locais, e `previousDay` = true quando a virada cai na
+ *          véspera local (fusos a oeste de Brasília, como Manaus)
+ */
+export function appMidnightLocalTime(now: Date = new Date()): { hour: number; minute: number; previousDay: boolean } {
+  const today    = appDateKey(now);
+  const midnight = appDayStart(today);
+  return {
+    hour:        midnight.getHours(),
+    minute:      midnight.getMinutes(),
+    previousDay: localDateKey(midnight) < today,
+  };
 }

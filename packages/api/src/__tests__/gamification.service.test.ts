@@ -8,7 +8,7 @@ jest.mock('../lib/supabase');
 // Notificações são efeito colateral (nunca lançam) — fora do escopo destes testes
 jest.mock('../services/notification.service');
 
-import { TaskDifficulty, TaskPriority } from '@prodscore/shared';
+import { TaskDifficulty, TaskPriority, appDateKey, addDaysToDateKey } from '@prodscore/shared';
 import { levelThreshold, applyLatePenalty } from '@prodscore/shared/constants';
 import { calculatePoints, updateStreak, checkLevelUp } from '../services/gamification.service';
 import { supabase } from '../lib/supabase';
@@ -177,10 +177,10 @@ describe('levelThreshold', () => {
 describe('updateStreak', () => {
   const userId = 'user-123';
 
-  // Data de hoje e ontem no formato ISO YYYY-MM-DD
-  const today     = new Date().toISOString().split('T')[0]!;
-  const yesterday = new Date(Date.now() - 86_400_000).toISOString().split('T')[0]!;
-  const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000).toISOString().split('T')[0]!;
+  // Hoje, ontem e anteontem (AAAA-MM-DD) no fuso de Brasília, como o updateStreak
+  const today      = appDateKey();
+  const yesterday  = addDaysToDateKey(today, -1);
+  const twoDaysAgo = addDaysToDateKey(today, -2);
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -333,7 +333,7 @@ describe('updateStreak', () => {
 
   it('deve zerar o streak quando o saldo não cobre todos os dias perdidos', async () => {
     // 3 dias parado = 2 dias perdidos, mas só 1 freeze disponível
-    const threeDaysAgo = new Date(Date.now() - 3 * 86_400_000).toISOString().split('T')[0]!;
+    const threeDaysAgo = addDaysToDateKey(today, -3);
     const profileData = {
       current_streak:         20,
       longest_streak:         20,
@@ -369,6 +369,81 @@ describe('updateStreak', () => {
 
     expect(result.freezeUsed).toBe(false);
     expect(result.newStreak).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// updateStreak — virada do dia no fuso de Brasília
+// ---------------------------------------------------------------------------
+
+describe('updateStreak no fuso de Brasília', () => {
+  const userId = 'user-123';
+  // Terça 20/10/2026 às 21h30 de Brasília = quarta 21/10 00h30 UTC
+  const vinteUmaETrinta = new Date('2026-10-20T21:30:00-03:00');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockRpc.mockResolvedValue({ error: null });
+  });
+
+  it('conclusão às 21h30 de Brasília conta no mesmo dia, e não no dia seguinte', async () => {
+    const profileData = {
+      current_streak: 4, longest_streak: 4, last_active_date: '2026-10-19',
+      streak_freezes: 0, freeze_armed_at: null, freeze_streak_credited: 0,
+    };
+    const updateChain = mockUpdate();
+    mockFrom
+      .mockReturnValueOnce(mockSelectSingle(profileData))
+      .mockReturnValueOnce(updateChain);
+
+    const result = await updateStreak(userId, vinteUmaETrinta);
+
+    // Em UTC já seria dia 21: 2 dias desde 19/10 e o streak zeraria
+    expect(result.newStreak).toBe(5);
+    expect(updateChain.update).toHaveBeenCalledWith(expect.objectContaining({ last_active_date: '2026-10-20' }));
+  });
+
+  it('segunda conclusão às 21h30 do mesmo dia não incrementa de novo', async () => {
+    const profileData = { current_streak: 5, longest_streak: 5, last_active_date: '2026-10-20' };
+    mockFrom.mockReturnValueOnce(mockSelectSingle(profileData));
+
+    const result = await updateStreak(userId, vinteUmaETrinta);
+
+    expect(result.newStreak).toBe(5);
+    expect(mockFrom).toHaveBeenCalledTimes(1); // nem tenta gravar
+  });
+
+  it('last_active_date gravado no dia UTC seguinte (antes da mudança) não zera o streak', async () => {
+    // Concluiu às 21h10 de 20/10, ainda com a regra UTC: gravou 21/10
+    const profileData = { current_streak: 9, longest_streak: 9, last_active_date: '2026-10-21' };
+    mockFrom.mockReturnValueOnce(mockSelectSingle(profileData));
+
+    const result = await updateStreak(userId, new Date('2026-10-20T23:00:00-03:00'));
+
+    expect(result.newStreak).toBe(9);
+    expect(result.freezeUsed).toBe(false);
+    expect(mockFrom).toHaveBeenCalledTimes(1);
+  });
+
+  it('freeze armado às 22h de Brasília do dia perdido ainda vale (o dia perdido termina à meia-noite de Brasília)', async () => {
+    const profileData = {
+      current_streak:         7,
+      longest_streak:         7,
+      last_active_date:       '2026-10-18',
+      streak_freezes:         1,
+      // 19/10 (dia perdido) às 22h em Brasília = 20/10 01h UTC
+      freeze_armed_at:        '2026-10-20T01:00:00.000Z',
+      freeze_streak_credited: 7,
+    };
+    mockFrom
+      .mockReturnValueOnce(mockSelectSingle(profileData))
+      .mockReturnValueOnce(mockUpdate())
+      .mockReturnValueOnce(mockInsert());
+
+    const result = await updateStreak(userId, new Date('2026-10-20T10:00:00-03:00'));
+
+    expect(result.freezeUsed).toBe(true);
+    expect(result.newStreak).toBe(7);
   });
 });
 
